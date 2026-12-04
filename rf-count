@@ -142,7 +142,7 @@ if ($dms) {
     # Caught here rather than by the generic -co/-m check below, which would complain
     # about a parameter the user never specified
     die "\n  [!] Error: Parameters -co and -4d are mutually exclusive\n\n" if ($covonly);
-    warn "\n  [!] Warning: --four-base-dms presets -om \"H2N,G2\". Ignoring user-provided -om parameter...\n" if (defined $onlyMut);
+    warn "\n  [!] Warning: --four-base-dms presets -om \"H2N,G2Y\". Ignoring user-provided -om parameter...\n" if (defined $onlyMut);
 
     # G->A reports the structurally uninformative G-N7 modification, while G-N1 is
     # read out as G->C/G->T, so only those two are retained on Gs. All mismatches are
@@ -211,7 +211,7 @@ if ($mutcount && $onlyMut) {
 
         foreach my $base1 (split //, (iupac2nt($bases[0]))[0]) {
 
-            foreach my $base2 (grep { $base1 ne $_ } split //, (iupac2nt($bases[1]))[0]) { $onlyMut{$base1 . $base2}->{take} = 1; }
+            foreach my $base2 (grep { $base1 ne $_ } split //, (iupac2nt($bases[1]))[0]) { $onlyMut{rna2dna($base1) . rna2dna($base2)}->{take} = 1; }
 
         }
 
@@ -327,7 +327,7 @@ foreach my $sample (uniq(@ARGV)) {
 
     my ($format, $sorted, $missingMD, @sample);
     @sample = split /:/, $sample;
-    unshift(@sample, (fileparse($sample, qr/\.[bs]am$/i))[0]) if (@sample == 1 || $sample[0] eq "");
+    unshift(@sample, (fileparse($sample, qr/(?:\.bam|\.sam(?:\.gz)?)$/i))[0]) if (@sample == 1 || $sample[0] eq "");
 
     die "  [!] Error: Specified sample file \"" . $sample[1] . "\" doesn't exist\n\n" if (!-e $sample[1]);
 

@@ -4,7 +4,9 @@ package Graphics::RNA;
 # Note: Secondary structure layouts ported from RFview.js. The Radiate layout
 #       derives from Yann Ponty's VARNA (https://github.com/yannponty/VARNA);
 #       the NAView layout from Ivo Hofacker's adaptation of the Bruccoleri &
-#       Heinrich algorithm (https://github.com/ViennaRNA/RNAcode/blob/master/librna/naview.c)
+#       Heinrich algorithm (https://github.com/ViennaRNA/RNAcode/blob/master/librna/naview.c);
+#       the Extended Radiate layout extends Radiate by stretching the exterior
+#       loop between colliding helices
 ##
 
 use strict;
@@ -23,6 +25,7 @@ use base qw(Core::Base);
 use constant BP_OFFSET => 2.8; # Distance between the two lines of a GC bond
 use constant BOND_DOT_RADIUS => 4.5;
 use constant BACKBONE_WIDTH => 1.3;    
+use constant STRETCHED_BACKBONE_WIDTH => 3.9; # Stretched exterior loop segments (Extended Radiate)
 use constant BOND_WIDTH => 1.43;       
 use constant BASE_STROKE_WIDTH => 1.3; 
 use constant CONTRAST_LIMIT => 0.5; # Luminance above which base letters are drawn dark rather than light
@@ -37,6 +40,12 @@ use constant LEGEND_PAD => 6; # Between a swatch and its label
 use constant LEGEND_MARGIN => 16; # Gap between the structure and the legend
 use constant LEGEND_CHAR_WIDTH => 0.6;
 use constant LEGEND_TITLE_CHAR_WIDTH => 0.58;
+use constant PK_MAX_BULGE => 6; # Largest bulge (unpaired bases on one side) a pseudoknot stem may span
+use constant PK_ARC_BEND => 0.35; # Distance of the arc control point from the chord, as a fraction of the chord
+use constant PK_GRID => 30; # Cells per side of the occupancy grid used to choose the side arcs bend to
+use constant PK_COLOR => "#1f2328"; # Arc color when there is a single pseudoknot
+
+my @pkPalette = ("#e05c3a", "#3a7fe0", "#2ab56e", "#b83ab5", "#e0a53a", "#3ab5b5", "#8c5ae0", "#b5a03a");
 
 my %cssColors = (aliceblue => "#f0f8ff", antiquewhite => "#faebd7", aqua => "#00ffff",
                  aquamarine => "#7fffd4", azure => "#f0ffff", beige => "#f5f5dc",
@@ -120,6 +129,8 @@ sub new {
                    _coords      => [],
                    _pairs       => [],
                    _pkpairs     => [],
+                   _pairArray   => [],
+                   _stretched   => {},
                    _legendKeys  => [],
                    _layout      => undef }, \%parameters);
 
@@ -142,7 +153,7 @@ sub _validate {
     $self->throw("Structure is not balanced") if (!isdbbalanced($self->{structure}));
     $self->throw("Structure is not a valid dot-bracket") if (!isdotbracket($self->{structure}));
     $self->throw("Sequence and structure have different lengths") if (defined $self->{sequence} && length($self->{sequence}) != length($self->{structure}));
-    $self->throw("Layout must be \"auto\", \"naview\" or \"radiate\"") if ($self->{layout} !~ /^(?:auto|naview|radiate)$/);
+    $self->throw("Layout must be \"auto\", \"naview\", \"radiate\" or \"extradiate\"") if ($self->{layout} !~ /^(?:auto|naview|radiate|extradiate)$/);
     $self->throw("Color scale must be \"gradient\" or \"discrete\"") if ($self->{colorScale} !~ /^(?:gradient|discrete)$/);
     $self->throw("Tolerance must be a positive integer") if (!ispositive($self->{tolerance}) || !isint($self->{tolerance}));
     $self->throw("maxAutoLen must be a positive integer") if (!ispositive($self->{maxAutoLen}) || !isint($self->{maxAutoLen}));
@@ -297,22 +308,20 @@ sub _contrastTextColor {
 
 }
 
+#
+# Counts the backbone segments that cross. Segments listed in the $ignore hashref
+# (stretched segments, drawn interrupted where other structure passes) do not count
+#
 sub _scoreOverlaps {
 
-    my ($self, $coords) = @_;
+    my ($self, $coords, $ignore) = @_;
 
     my $n = @{$coords};
     my $count = 0;
 
-    my $cross = sub {
-
-        my ($ox, $oy, $ax, $ay, $bx, $by) = @_;
-
-        return(($ax - $ox) * ($by - $oy) - ($ay - $oy) * ($bx - $ox));
-
-    };
-
     for (my $i = 0; $i < $n - 1; $i++) {
+
+        next if (defined $ignore && exists $ignore->{$i});
 
         my ($x1, $y1) = ($coords->[$i]->{x}, $coords->[$i]->{y});
         my ($x2, $y2) = ($coords->[$i + 1]->{x}, $coords->[$i + 1]->{y});
@@ -321,16 +330,18 @@ sub _scoreOverlaps {
 
         for (my $j = $i + 2; $j < $n - 1; $j++) {
 
+            next if (defined $ignore && exists $ignore->{$j});
+
             my ($x3, $y3) = ($coords->[$j]->{x}, $coords->[$j]->{y});
             my ($x4, $y4) = ($coords->[$j + 1]->{x}, $coords->[$j + 1]->{y});
 
             next if (($x3 < $lox && $x4 < $lox) || ($x3 > $hix && $x4 > $hix) ||
                      ($y3 < $loy && $y4 < $loy) || ($y3 > $hiy && $y4 > $hiy));
 
-            my $d1 = $cross->($x3, $y3, $x4, $y4, $x1, $y1);
-            my $d2 = $cross->($x3, $y3, $x4, $y4, $x2, $y2);
-            my $d3 = $cross->($x1, $y1, $x2, $y2, $x3, $y3);
-            my $d4 = $cross->($x1, $y1, $x2, $y2, $x4, $y4);
+            my $d1 = _cross($x3, $y3, $x4, $y4, $x1, $y1);
+            my $d2 = _cross($x3, $y3, $x4, $y4, $x2, $y2);
+            my $d3 = _cross($x1, $y1, $x2, $y2, $x3, $y3);
+            my $d4 = _cross($x1, $y1, $x2, $y2, $x4, $y4);
 
             $count++ if ((($d1 > 0 && $d2 < 0) || ($d1 < 0 && $d2 > 0)) &&
                          (($d3 > 0 && $d4 < 0) || ($d3 < 0 && $d4 > 0)));
@@ -340,6 +351,17 @@ sub _scoreOverlaps {
     }
 
     return($count);
+
+}
+
+#
+# Cross product of the vectors from ($ox, $oy) to ($ax, $ay) and to ($bx, $by)
+#
+sub _cross {
+
+    my ($ox, $oy, $ax, $ay, $bx, $by) = @_;
+
+    return(($ax - $ox) * ($by - $oy) - ($ay - $oy) * ($bx - $ox));
 
 }
 
@@ -421,6 +443,7 @@ sub _layout {
 
     $self->{_pairs} = \@nested;
     $self->{_pkpairs} = \@pk;
+    $self->{_pairArray} = \@pairs;
 
     my $result;
 
@@ -428,6 +451,12 @@ sub _layout {
 
         $result = drawRadiate(\@pairs, $n);
         $self->{_layout} = "radiate";
+
+    }
+    elsif ($self->{layout} eq "extradiate") {
+
+        $result = drawExtRadiate(\@pairs, $n);
+        $self->{_layout} = "extradiate";
 
     }
     elsif ($self->{layout} eq "naview") {
@@ -446,29 +475,37 @@ sub _layout {
         }
         else {
 
-            my $rad = drawRadiate(\@pairs, $n);
-            my $nav = drawNAView(\@pairs, $n);
-            my $sRad = $self->_scoreOverlaps($rad->{coords});
-            my $sNav = $self->_scoreOverlaps($nav->{coords});
+            # Extended Radiate first, then Radiate, then NAView: a later layout is taken only
+            # when it has fewer crossings than the best one so far, beyond the tolerance
+            # (about 4 crossings per overlapping helix pair). Crossings over stretched
+            # segments do not count
+            my $threshold = $self->{tolerance} * 4;
+            my $ext = drawExtRadiate(\@pairs, $n);
+            my ($best, $bestLayout, $sBest) = ($ext, "extradiate", $self->_scoreOverlaps($ext->{coords}, $ext->{stretched}));
 
-            if ($sNav + $self->{tolerance} * 4 < $sRad) {
+            if ($sBest > $threshold) {
 
-                $result = $self->_autoRotate($nav);
-                $self->{_layout} = "naview";
+                my $rad = drawRadiate(\@pairs, $n);
+                my $sRad = $self->_scoreOverlaps($rad->{coords});
+
+                ($best, $bestLayout, $sBest) = ($rad, "radiate", $sRad) if ($sRad + $threshold < $sBest);
+
+                my $nav = drawNAView(\@pairs, $n);
+                my $sNav = $self->_scoreOverlaps($nav->{coords});
+
+                ($best, $bestLayout, $sBest) = ($self->_autoRotate($nav), "naview", $sNav) if ($sNav + $threshold < $sBest);
 
             }
-            else {
 
-                $result = $rad;
-                $self->{_layout} = "radiate";
-
-            }
+            $result = $best;
+            $self->{_layout} = $bestLayout;
 
         }
 
     }
 
     $self->{_coords} = $result->{coords};
+    $self->{_stretched} = $result->{stretched} || {};
 
     return($result);
 
@@ -539,6 +576,29 @@ sub plot {
         my $len = sqrt(($px[$i + 1] - $px[$i]) ** 2 + ($py[$i + 1] - $py[$i]) ** 2) || 1;
         my $shrink = $clear * 1.1 / $len;
         $shrink = 0.45 if ($shrink > 0.45);
+
+        # Stretched segments are drawn thicker, as the pieces not covered by other structure
+        if (exists $self->{_stretched}->{$i}) {
+
+            foreach my $piece ($self->_stretchedPieces(\@px, \@py, $i, $r * 1.8)) {
+
+                my ($t0, $t1) = @{$piece};
+                $t0 = $shrink if ($t0 < $shrink);
+                $t1 = 1 - $shrink if ($t1 > 1 - $shrink);
+
+                next if ($t1 <= $t0);
+
+                $xml->emptytag("line", { x1             => sprintf("%.3f", $px[$i] + ($px[$i + 1] - $px[$i]) * $t0),
+                                         y1             => sprintf("%.3f", $py[$i] + ($py[$i + 1] - $py[$i]) * $t0),
+                                         x2             => sprintf("%.3f", $px[$i] + ($px[$i + 1] - $px[$i]) * $t1),
+                                         y2             => sprintf("%.3f", $py[$i] + ($py[$i + 1] - $py[$i]) * $t1),
+                                         "stroke-width" => STRETCHED_BACKBONE_WIDTH });
+
+            }
+
+            next;
+
+        }
 
         $xml->emptytag("line", { x1 => sprintf("%.3f", $px[$i] + ($px[$i + 1] - $px[$i]) * $shrink),
                                  y1 => sprintf("%.3f", $py[$i] + ($py[$i + 1] - $py[$i]) * $shrink),
@@ -611,22 +671,32 @@ sub plot {
 
         if (@{$self->{_pkpairs}}) {
 
-            $xml->opentag("g", { "stroke"           => "#1f2328", 
-                                 "stroke-width"     => BACKBONE_WIDTH,
-                                 "stroke-linecap"   => "round", 
-                                 "stroke-dasharray" => "5 3", 
+            # Pseudoknotted pairs are drawn as dashed arcs, one color per pseudoknot (when more
+            # than one), and all the arcs of a pseudoknot bend to the side most of them prefer
+            my @stems = $self->_pkStems();
+            my $occupancy = _pkOccupancy(\@px, \@py);
+
+            $xml->opentag("g", { "stroke-width"     => BOND_WIDTH,
+                                 "stroke-linecap"   => "round",
+                                 "stroke-dasharray" => "5 3",
                                  fill               => "none" });
 
-            foreach my $pair (@{$self->{_pkpairs}}) {
+            for my $s (0 .. $#stems) {
 
-                my ($i, $j) = @{$pair};
-                my $len = sqrt(($px[$j] - $px[$i]) ** 2 + ($py[$j] - $py[$i]) ** 2) || 1;
-                my $shrink = $clear * 1.3 / $len;
+                my $color = @stems > 1 ? $pkPalette[$s % @pkPalette] : PK_COLOR;
+                my @arcs = map { _pkArc(\@px, \@py, @{$_}, $occupancy) } @{$stems[$s]};
+                my ($votes, $diff) = (0, 0);
 
-                $xml->emptytag("line", { x1 => sprintf("%.3f", $px[$i] + ($px[$j] - $px[$i]) * $shrink),
-                                         y1 => sprintf("%.3f", $py[$i] + ($py[$j] - $py[$i]) * $shrink),
-                                         x2 => sprintf("%.3f", $px[$j] - ($px[$j] - $px[$i]) * $shrink),
-                                         y2 => sprintf("%.3f", $py[$j] - ($py[$j] - $py[$i]) * $shrink) });
+                foreach my $arc (@arcs) {
+
+                    $votes += $arc->{pref};
+                    $diff += $arc->{diff};
+
+                }
+
+                my $sign = $votes > 0 ? 1 : ($votes < 0 ? -1 : ($diff >= 0 ? 1 : -1));
+
+                foreach my $arc (@arcs) { $xml->emptytag("path", { d => _pkArcPath($arc, $sign, $clear * 1.3), stroke => $color }); }
 
             }
 
@@ -708,6 +778,370 @@ sub plot {
     $io->close();
 
     return(1);
+
+}
+
+#
+# Pieces of the stretched segment $i (joining bases $i and $i + 1) left free by the rest
+# of the structure, as [t0, t1] fractions of the segment. The segment is interrupted
+# where bases come within $clearance of it or backbone crosses it. Gaps caused by the
+# same exterior domain, or by domains nested in one another, are merged, so the line
+# runs behind the structure in one go, and short slivers between two such gaps are
+# dropped
+#
+sub _stretchedPieces {
+
+    my ($self, $px, $py, $i, $clearance) = @_;
+
+    my $pairs = $self->{_pairArray};
+    my $n = @{$px};
+    my ($dx, $dy) = ($px->[$i + 1] - $px->[$i], $py->[$i + 1] - $py->[$i]);
+    my $len = sqrt($dx * $dx + $dy * $dy);
+
+    return() if ($len < 1e-9);
+
+    my ($ux, $uy) = ($dx / $len, $dy / $len);
+    my @gaps;
+
+    for my $k (0 .. $n - 1) {
+
+        next if ($k == $i || $k == $i + 1);
+
+        my ($qx, $qy) = ($px->[$k] - $px->[$i], $py->[$k] - $py->[$i]);
+        my $t = $qx * $ux + $qy * $uy;
+
+        next if ($t <= 0 || $t >= $len);
+
+        push(@gaps, _stretchGap($t, $clearance, $len, _outerRegion($pairs, $k))) if (abs($qx * $uy - $qy * $ux) < $clearance);
+
+    }
+
+    for my $s (0 .. $n - 2) {
+
+        next if (abs($s - $i) <= 1);
+
+        my ($rx, $ry) = ($px->[$s + 1] - $px->[$s], $py->[$s + 1] - $py->[$s]);
+        my $den = $dx * $ry - $dy * $rx;
+
+        next if (abs($den) < 1e-9);
+
+        my $t = (($px->[$s] - $px->[$i]) * $ry - ($py->[$s] - $py->[$i]) * $rx) / $den;
+        my $u = (($px->[$s] - $px->[$i]) * $dy - ($py->[$s] - $py->[$i]) * $dx) / $den;
+
+        push(@gaps, _stretchGap($t * $len, $clearance * 0.6, $len, _outerRegion($pairs, $s))) if ($t > 0 && $t < 1 && $u > 0 && $u < 1);
+
+    }
+
+    return([0, 1]) if (!@gaps);
+
+    my @merged;
+
+    foreach my $gap (sort { $a->{t0} <=> $b->{t0} } @gaps) {
+
+        my $prev = $merged[-1];
+
+        if (defined $prev && ($gap->{t0} <= $prev->{t1} || _regionsNested($prev->{r}, $gap->{r}))) {
+
+            $prev->{t1} = $gap->{t1} if ($gap->{t1} > $prev->{t1});
+            $prev->{r} = $gap->{r} if ($gap->{r}->[1] - $gap->{r}->[0] > $prev->{r}->[1] - $prev->{r}->[0]);
+
+        }
+        else { push(@merged, { %{$gap} }); }
+
+    }
+
+    my ($pos, @pieces) = (0);
+
+    foreach my $gap (@merged) {
+
+        push(@pieces, [$pos, $gap->{t0}]) if ($gap->{t0} > $pos);
+        $pos = $gap->{t1} if ($gap->{t1} > $pos);
+
+    }
+
+    push(@pieces, [$pos, 1]) if ($pos < 1);
+
+    # Only the ends leading into the free line are kept at any length
+    return(grep { ($_->[1] - $_->[0]) * $len > 1 &&
+                  ($_->[0] == 0 || $_->[1] == 1 || ($_->[1] - $_->[0]) * $len >= Graphics::RNA::Utils::BASE_PAIR_DISTANCE) } @pieces);
+
+}
+
+#
+# Gap of half width $half around position $t along a stretched segment of length $len,
+# as fractions of the segment, caused by the domain spanning $region
+#
+sub _stretchGap {
+
+    my ($t, $half, $len, $region) = @_;
+
+    my $t0 = ($t - $half) / $len;
+    my $t1 = ($t + $half) / $len;
+
+    return({ t0 => $t0 < 0 ? 0 : $t0,
+             t1 => $t1 > 1 ? 1 : $t1,
+             r  => $region });
+
+}
+
+#
+# Region [m, pm] of base $k: the outermost pair enclosing $k (the whole domain standing
+# on the exterior loop), or $k itself for an unpaired exterior base
+#
+sub _outerRegion {
+
+    my ($pairs, $k) = @_;
+
+    my ($m, $pm) = (-1, -1);
+    ($m, $pm) = $pairs->[$k] < $k ? ($pairs->[$k], $k) : ($k, $pairs->[$k]) if ($pairs->[$k] >= 0);
+
+    for (my $q = ($m < 0 ? $k - 1 : $m - 1); $q >= 0; $q--) {
+
+        ($m, $pm) = ($q, $pairs->[$q]) if ($pairs->[$q] > ($pm < 0 ? $k : $pm));
+
+    }
+
+    return($m < 0 ? [$k, $k] : [$m, $pm]);
+
+}
+
+#
+# True when one of two regions contains the other
+#
+sub _regionsNested {
+
+    my ($r1, $r2) = @_;
+
+    return(($r1->[0] <= $r2->[0] && $r2->[1] <= $r1->[1]) || ($r2->[0] <= $r1->[0] && $r1->[1] <= $r2->[1]));
+
+}
+
+#
+# Pseudoknotted pairs grouped into pseudoknots: stems of consecutive pairs, which also
+# continue across a bulge of up to PK_MAX_BULGE bases on one side when those bases are
+# unpaired. Returns a list of stems, each an arrayref of [i, j] pairs
+#
+sub _pkStems {
+
+    my $self = shift;
+
+    my $pairs = $self->{_pairArray};
+    my (@stems, %pkEnds);
+
+    foreach my $pair (@{$self->{_pkpairs}}) { $pkEnds{$_} = 1 for (@{$pair}); }
+
+    foreach my $pair (sort { $a->[0] <=> $b->[0] } @{$self->{_pkpairs}}) {
+
+        my ($i, $j) = @{$pair};
+        my $last = @stems ? $stems[-1]->[-1] : undef;
+
+        if (defined $last) {
+
+            my ($gap5, $gap3) = ($i - $last->[0] - 1, $last->[1] - $j - 1);
+
+            if ($gap5 >= 0 && $gap3 >= 0 && ($gap5 == 0 || $gap3 == 0) &&
+                ($gap5 > $gap3 ? $gap5 : $gap3) <= PK_MAX_BULGE &&
+                ($gap5 > 0 ? _pkFree($pairs, \%pkEnds, $last->[0] + 1, $i - 1) : _pkFree($pairs, \%pkEnds, $j + 1, $last->[1] - 1))) {
+
+                push(@{$stems[-1]}, [$i, $j]);
+
+                next;
+
+            }
+
+        }
+
+        push(@stems, [[$i, $j]]);
+
+    }
+
+    return(@stems);
+
+}
+
+#
+# True when bases $from to $to pair with nothing, nested or pseudoknotted
+#
+sub _pkFree {
+
+    my ($pairs, $pkEnds, $from, $to) = @_;
+
+    for my $k ($from .. $to) { return(0) if ($pairs->[$k] >= 0 || $pkEnds->{$k}); }
+
+    return(1);
+
+}
+
+#
+# Coarse grid of the cells covered by bases (each base also marks its neighbouring cells),
+# used to bend pseudoknot arcs towards the emptier side
+#
+sub _pkOccupancy {
+
+    my ($px, $py) = @_;
+
+    my ($minX, $maxX, $minY, $maxY);
+
+    for my $k (0 .. $#{$px}) {
+
+        $minX = $px->[$k] if (!defined $minX || $px->[$k] < $minX);
+        $maxX = $px->[$k] if (!defined $maxX || $px->[$k] > $maxX);
+        $minY = $py->[$k] if (!defined $minY || $py->[$k] < $minY);
+        $maxY = $py->[$k] if (!defined $maxY || $py->[$k] > $maxY);
+
+    }
+
+    # Square cells, sized on the larger side, so that the grid has no bias in either direction
+    my $span = $maxX - $minX > $maxY - $minY ? $maxX - $minX : $maxY - $minY;
+    $span = 1 if ($span < 1);
+
+    my $occupancy = { minX => $minX, maxX => $maxX, minY => $minY, maxY => $maxY,
+                      cell => $span / PK_GRID, cells => {} };
+
+    for my $k (0 .. $#{$px}) {
+
+        my ($gx, $gy) = _pkCell($occupancy, $px->[$k], $py->[$k]);
+
+        for my $dy (-1 .. 1) {
+
+            for my $dx (-1 .. 1) {
+
+                next if ($gx + $dx < 0 || $gx + $dx > PK_GRID || $gy + $dy < 0 || $gy + $dy > PK_GRID);
+
+                $occupancy->{cells}->{($gx + $dx) . "," . ($gy + $dy)} = 1;
+
+            }
+
+        }
+
+    }
+
+    return($occupancy);
+
+}
+
+sub _pkCell {
+
+    my ($occupancy, $x, $y) = @_;
+
+    my $gx = int(($x - $occupancy->{minX}) / $occupancy->{cell});
+    my $gy = int(($y - $occupancy->{minY}) / $occupancy->{cell});
+    $gx = PK_GRID if ($gx > PK_GRID);
+    $gy = PK_GRID if ($gy > PK_GRID);
+    $gx = 0 if ($gx < 0);
+    $gy = 0 if ($gy < 0);
+
+    return($gx, $gy);
+
+}
+
+#
+# Number of occupied cells along the quadratic curve from ($ax, $ay) to ($bx, $by) with
+# control point ($cx, $cy), sampled at 7 points
+#
+sub _pkArcOccupancy {
+
+    my ($occupancy, $ax, $ay, $cx, $cy, $bx, $by) = @_;
+
+    my $sum = 0;
+
+    for my $s (1 .. 7) {
+
+        my $t = $s / 8;
+        my $x = (1 - $t) ** 2 * $ax + 2 * (1 - $t) * $t * $cx + $t ** 2 * $bx;
+        my $y = (1 - $t) ** 2 * $ay + 2 * (1 - $t) * $t * $cy + $t ** 2 * $by;
+
+        next if ($x < $occupancy->{minX} || $x > $occupancy->{maxX} || $y < $occupancy->{minY} || $y > $occupancy->{maxY});
+
+        my ($gx, $gy) = _pkCell($occupancy, $x, $y);
+        $sum++ if ($occupancy->{cells}->{$gx . "," . $gy});
+
+    }
+
+    return($sum);
+
+}
+
+#
+# Geometry of the arc of pair ($i, $j), drawn from the 5' to the 3' base so that the pairs
+# of one stem, which run side by side, share the meaning of the bend sign. pref is the side
+# (1 or minus 1) this arc alone would bend to, and diff how much emptier that side is
+#
+sub _pkArc {
+
+    my ($px, $py, $i, $j, $occupancy) = @_;
+
+    ($i, $j) = ($j, $i) if ($i > $j);
+
+    my ($ax, $ay, $bx, $by) = ($px->[$i], $py->[$i], $px->[$j], $py->[$j]);
+    my ($mx, $my) = (($ax + $bx) / 2, ($ay + $by) / 2);
+    my $len = sqrt(($bx - $ax) ** 2 + ($by - $ay) ** 2) || 1;
+    my ($nx, $ny) = (-($by - $ay) / $len, ($bx - $ax) / $len);
+    my $off = $len * PK_ARC_BEND;
+    my $occ1 = _pkArcOccupancy($occupancy, $ax, $ay, $mx + $nx * $off, $my + $ny * $off, $bx, $by);
+    my $occ2 = _pkArcOccupancy($occupancy, $ax, $ay, $mx - $nx * $off, $my - $ny * $off, $bx, $by);
+
+    return({ ax => $ax, ay => $ay, bx => $bx, by => $by, mx => $mx, my => $my, nx => $nx, ny => $ny, off => $off,
+             pref => $occ1 <= $occ2 ? 1 : -1, diff => $occ2 - $occ1 });
+
+}
+
+#
+# SVG path of an arc bent to side $sign, with both ends cut back by $clear so that the arc
+# stops at the edge of the bases
+#
+sub _pkArcPath {
+
+    my ($arc, $sign, $clear) = @_;
+
+    my ($ax, $ay, $bx, $by) = @{$arc}{qw(ax ay bx by)};
+    my ($cx, $cy) = ($arc->{mx} + $sign * $arc->{nx} * $arc->{off}, $arc->{my} + $sign * $arc->{ny} * $arc->{off});
+    my @curve = ($ax, $ay, $cx, $cy, $bx, $by);
+    my ($t0, $t1) = (0, 1);
+
+    if ($clear > 0) {
+
+        # First and last sampled positions at least $clear away from the two bases
+        for (my $t = 0; $t <= 0.5; $t += 0.005) {
+
+            my ($x, $y) = _quadPoint(@curve, $t);
+            $t0 = $t;
+
+            last if (sqrt(($x - $ax) ** 2 + ($y - $ay) ** 2) >= $clear);
+
+        }
+
+        for (my $t = 1; $t >= 0.5; $t -= 0.005) {
+
+            my ($x, $y) = _quadPoint(@curve, $t);
+            $t1 = $t;
+
+            last if (sqrt(($x - $bx) ** 2 + ($y - $by) ** 2) >= $clear);
+
+        }
+
+    }
+
+    # Control point of the part of the curve between $t0 and $t1
+    my ($sx, $sy) = _quadPoint(@curve, $t0);
+    my ($ex, $ey) = _quadPoint(@curve, $t1);
+    my $qx = $ax * (1 - $t0) * (1 - $t1) + $cx * ((1 - $t0) * $t1 + $t0 * (1 - $t1)) + $bx * $t0 * $t1;
+    my $qy = $ay * (1 - $t0) * (1 - $t1) + $cy * ((1 - $t0) * $t1 + $t0 * (1 - $t1)) + $by * $t0 * $t1;
+
+    return(sprintf("M%.3f %.3f Q%.3f %.3f %.3f %.3f", $sx, $sy, $qx, $qy, $ex, $ey));
+
+}
+
+#
+# Point at $t along the quadratic curve from ($ax, $ay) to ($bx, $by) with control point
+# ($cx, $cy)
+#
+sub _quadPoint {
+
+    my ($ax, $ay, $cx, $cy, $bx, $by, $t) = @_;
+
+    return((1 - $t) ** 2 * $ax + 2 * (1 - $t) * $t * $cx + $t ** 2 * $bx,
+           (1 - $t) ** 2 * $ay + 2 * (1 - $t) * $t * $cy + $t ** 2 * $by);
 
 }
 

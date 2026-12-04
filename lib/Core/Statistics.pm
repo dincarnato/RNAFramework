@@ -213,6 +213,13 @@ sub _fixCorrData {
     my @data2 = @{$_[1]};
     my $rm = $_[2];
 
+    if ($rm->{cap}) {
+
+        @data1 = map { isnumeric($_) ? min($_, $rm->{cap}) : "NaN" } @data1;
+        @data2 = map { isnumeric($_) ? min($_, $rm->{cap}) : "NaN" } @data2;
+
+    }
+
     if ($rm->{rmNaN}) {
 
         my @indices = grep {isnumeric($data1[$_]) && isnumeric($data2[$_])} 0 .. $#data1;
@@ -221,21 +228,15 @@ sub _fixCorrData {
 
     }
 
-    if ($rm->{cap}) {
-
-        @data1 = map { isnumeric($_) ? min($_, $rm->{cap}) : "NaN" } @data1;
-        @data2 = map { isnumeric($_) ? min($_, $rm->{cap}) : "NaN" } @data2;
-
-    }
-
     if ($rm->{rmOutliers}) {
 
-        my ($min1, $max1, $min2, $max2, @indices);
-        $min1 = percentile(\@data1, 0.05);
-        $max1 = percentile(\@data1, 0.95);
-        $min2 = percentile(\@data2, 0.05);
-        $max2 = percentile(\@data2, 0.95);
-        @indices = grep { inrange($data1[$_], [$min1, $max1]) && inrange($data2[$_], [$min2, $max2]) } 0 .. $#data1;
+        my ($thresh1, $thresh2, @dist1, @dist2, 
+            @indices);
+        @dist1 = distribution(@data1);
+        @dist2 = distribution(@data2);
+        $thresh1 = 1.5 * ($dist1[3] - $dist1[1]) + $dist1[3];
+        $thresh2 = 1.5 * ($dist2[3] - $dist2[1]) + $dist2[3];
+        @indices = grep { $data1[$_] <= $thresh1 && $data2[$_] <= $thresh2 } 0 .. $#data1;
         @data1 = @data1[@indices];
         @data2 = @data2[@indices];
 

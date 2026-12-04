@@ -21,7 +21,7 @@ use File::Basename;
 use File::Spec;
 use FindBin qw($Bin);
 use Getopt::Long qw(:config no_ignore_case);
-use Math::BigFloat qw(:constant);
+use Math::BigFloat;
 use threads;
 use threads::shared;
 
@@ -246,6 +246,12 @@ while(my $ref = $refio->read()) {
 
 print " " . keys(%files) . " imported.";
 
+# Fix floating point precision
+@slope = map { Math::BigFloat->new($_) } @slope;
+@intercept = map { Math::BigFloat->new($_) } @intercept;
+$sstep = Math::BigFloat->new($sstep);
+$istep = Math::BigFloat->new($istep);
+
 if (keys %files) {
 
     my ($table, @table);
@@ -313,6 +319,9 @@ if (keys %files) {
         $_->join() for(@pool);
 
         push(@{$table{$_->[0]}->{$_->[1]}}, $_->[2]) for (@results);
+
+        { lock(@results);
+          @results = (); }
 
     }
 

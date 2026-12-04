@@ -537,7 +537,7 @@ sub norm {
 
                 }
 
-                if (defined $denatured) { @raw = map { $dcounts[$_] ? max(0, ($tcounts[$_] - $ucounts[$_]) / $dcounts[$_]) : 0 } 0 .. $#tcounts; }
+                if (defined $denatured) { @raw = map { $dcounts[$_] ? max(0, ($tcounts[$_] - $ucounts[$_]) / $dcounts[$_]) : "NaN" } 0 .. $#tcounts; }
                 else { @raw = map { max(0, ($tcounts[$_] - $ucounts[$_])) } 0 .. $#tcounts; }
 
             }

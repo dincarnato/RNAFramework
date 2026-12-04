@@ -552,9 +552,17 @@ sub getCoveredBases {
             elsif ($scoreMethod == 2) { @react = map { ["$id:$_", $treatCounts[$_], substr($sequence, $_, 1)] } @i; }
             elsif ($scoreMethod =~ /^[34]$/) { 
                 
-                @react = grep { $_->[1] <= $maxMutRate } map { ["$id:$_", $treatCounts[$_] / $treatCov[$_], substr($sequence, $_, 1)] } @i;
+                @react = map { ["$id:$_", $treatCounts[$_] / $treatCov[$_], substr($sequence, $_, 1)] } @i;
 
-                next TRANSCRIPT if (!@react); 
+                # For Siegfried, the -mm filter is applied together with the untreated/denatured filters below,
+                # so that the treated rates stay paired with the untreated/denatured rates of the same bases
+                if ($scoreMethod == 4) {
+
+                    @react = grep { $_->[1] <= $maxMutRate } @react;
+
+                    next TRANSCRIPT if (!@react);
+
+                }
                 
             }
 
@@ -573,6 +581,9 @@ sub getCoveredBases {
                     $treatReads -= sum(@treatCounts);
                     $tMean = mean((map { log($treatCounts[$_] + $pseudoCount) } @alli), log(max(0, $treatReads) + $pseudoCount));
                     $cMean = mean((map { log($ctrlCounts[$_] + $pseudoCount) } @alli), log(max(0, $ctrlReads) + $pseudoCount)); 
+
+                    # No RT stops (and no reads left beyond them) give a mean of 0
+                    next TRANSCRIPT if (!$tMean || !$cMean);
 
                     @ctrlCounts = map { log($ctrlCounts[$_] + $pseudoCount) } @i;
                     @ctrlCounts = map { $_ / $cMean } @ctrlCounts;
@@ -593,46 +604,31 @@ sub getCoveredBases {
                 }
                 elsif ($scoreMethod == 3) {
 
-                    my @ctrlRatio = map { $ctrlCounts[$_] / $ctrlCov[$_] } @i;
+                    my (@ctrlRatio, @denatRatio, @keep);
+                    @ctrlRatio = map { $ctrlCounts[$_] / $ctrlCov[$_] } @i;
 
-                    if ($maxUntreatedMut < 1) {
-
-                        my @i = grep { $ctrlRatio[$_] <= $maxUntreatedMut } 0 .. $#react;
-                        @ctrlRatio = @ctrlRatio[@i];
-                        @react = @react[@i];
-
-                    }
-
-                    if ($ignoreLower) {
-
-                        my @i = grep { $react[$_]->[1] >= $ctrlRatio[$_] } 0 .. $#react;
-                        @ctrlRatio = @ctrlRatio[@i];
-                        @react = @react[@i];
-
-                    }
-
-                    next TRANSCRIPT if (!@react);
-                    
                     if (@denatFiles) {
 
-                        my ($denatEntry, @denatCounts, @denatCov, @denatRatio);
+                        my ($denatEntry, @denatCounts, @denatCov);
                         $denatEntry = $entries{$denatFiles[$i]};
                         @denatCounts = $denatEntry->counts();
                         @denatCov = $denatEntry->coverage();
                         @denatRatio = map { $denatCounts[$_] / $denatCov[$_] } @i;
 
-                        if ($maxMutRate < 1) {
-
-                            my @i = grep { $denatRatio[$_] <= $maxMutRate } 0 .. $#react;
-                            @denatRatio = @denatRatio[@i];
-                            @react = @react[@i];
-
-                        }
-
-                        @react = map { [ $react[$_]->[0], max(0, ($react[$_]->[1] - $ctrlRatio[$_]) / $denatRatio[$_]), $react[$_]->[2] ] } 0 .. $#react;
-
                     }
-                    else { @react = map { [ $react[$_]->[0], max(0, $react[$_]->[1] - $ctrlRatio[$_]), $react[$_]->[2] ] } 0 .. $#react; }
+
+                    # All filters are applied at once on the positions, as rf-norm does, so that treated, untreated
+                    # and denatured rates always refer to the same base
+                    @keep = grep { $react[$_]->[1] <= $maxMutRate &&
+                                   $ctrlRatio[$_] <= $maxUntreatedMut &&
+                                   (!@denatRatio || ($denatRatio[$_] && $denatRatio[$_] <= $maxMutRate)) &&
+                                   (!$ignoreLower || $react[$_]->[1] >= $ctrlRatio[$_]) } 0 .. $#react;
+
+                    next TRANSCRIPT if (!@keep);
+
+                    # Bases with no mutations in the denatured sample have been discarded above
+                    if (@denatRatio) { @react = map { [ $react[$_]->[0], max(0, ($react[$_]->[1] - $ctrlRatio[$_]) / $denatRatio[$_]), $react[$_]->[2] ] } @keep; }
+                    else { @react = map { [ $react[$_]->[0], max(0, $react[$_]->[1] - $ctrlRatio[$_]), $react[$_]->[2] ] } @keep; }
                     
                 }
 

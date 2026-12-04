@@ -70,7 +70,7 @@ my ($help, $output, $overwrite, $rcin, $needRC,
     $jsonin, $medianPreCov, $medianCov, $data, 
     $minConf, $maxConf, $extend, $corrByMajority,
     $corrAll, $surroundToRC, $ignoreTerm, $minOverlapReps,
-    $rcindex, $spearman, $minCorrMatch, $acOnly,
+    $rcindex, $spearman, $minCorrMatch, $acOnly, $rmOutliers,
     $noMergeOverlapping, $minOverlapMerge, $minCorrMerge, 
     $success, $skipZeroClusterWins, $capMutFreqs, $keepIgnored, 
     @rcin, @jsonin, @jsonData, @rcout, @filenames, 
@@ -103,7 +103,8 @@ do {
                 "mor|min-overlap-reps=s"     => \$minOverlapReps,
                 "cf|cap-mut-freqs=s"         => \$capMutFreqs,
                 "ca|corr-all"                => \$corrAll,
-                "cm|corr-by-majority"        => \$corrByMajority ) or help(1);
+                "cm|corr-by-majority"        => \$corrByMajority,
+                "ro|rm-outliers"             => \$rmOutliers ) or help(1);
 
 };
 
@@ -235,7 +236,7 @@ for my $jsonIdx (0 .. $#jsonin) {
 
             if ($needRC && !$rcin[$rcOffset + $fileIdx]->read($id)) {
 
-                print CLRRET . "[!] Warning: transcript \"$id\" is missing in RC file \"" . $rcin[$jsonIdx + $fileIdx]->file() . "\", and it will be skipped...\n";
+                print CLRRET . "[!] Warning: transcript \"$id\" is missing in RC file \"" . $rcin[$rcOffset + $fileIdx]->file() . "\", and it will be skipped...\n";
 
                 next;
 
@@ -766,7 +767,8 @@ sub sortConformations {
 
         my ($r, @i);
         @i = grep { ($acOnly && substr($winSeq, $_, 1) =~ m/^[AC]$/) || !$acOnly } 0 .. $#{$comb->[0]->[0]};
-        $r = (_correlate([@{$comb->[0]->[0]}[@i]], [@{$comb->[0]->[1]}[@i]], { cap => $capMutFreqs }))[0];
+        $r = (_correlate([@{$comb->[0]->[0]}[@i]], [@{$comb->[0]->[1]}[@i]], { cap        => $capMutFreqs,
+                                                                               rmOutliers => $rmOutliers }))[0];
 
         # This handles those cases in which the stdev of the values in one of the arrays is 0 and the correlation is NaN
         return() if (isnan($r));
@@ -970,6 +972,8 @@ sub help {
                                                   replicates, to be reported (0-1, Default: 0.7)
  -s   or --spearman                               Spearman will be used instead of Pearson for correlation analyses
  -cf  or --cap-mut-freqs          <float>         Mutation frequencies will be capped to this value for correlation calculation (>0-1, Default: 1 (no cap))
+ -ro  or --rm-outliers                            Mutation frequencies > 1.5x the interquartile range in either profile will be excluded from
+                                                  correlation calculation
  -ca  or --corr-all                               Each pairwise comparison between each conformation across every replicate needs to exceed the minimum
                                                   correlation threshold (Default: only the average of all pairwise comparisons needs to exceed the threshold)
  -cm  or --corr-by-majority                       If two matching windows form N conformations, and at least N-1 conformations exceed the minimum correlation
