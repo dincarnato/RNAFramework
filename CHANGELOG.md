@@ -1,3 +1,23 @@
+## [2.9.9] - 2026-12-09
+### Added
+- Added the -ro (--rm-outliers) parameter to rf-json2rc to remove outlier values from profiles prior to correlation calculation
+
+### Fixed
+- Fixed a bug in rf-mmtools extract causing certain reads to be dropped in non-sorted MM files
+- Fixed a bug in rf-correlate causing an error with XML directories vs. single XML files
+- Fixed a bug in rf-correlate with sample labels containing ":"
+- Fixed a bug in rf-json2rc with -nm causing certain windows to be lost
+- Fixed a bug in rf-json2rc with -rc and new DRACO (versions >= 1.3) JSON files, causing the wrong RC file to be parsed
+- Fixed a bug in rf-count with -om causing U not to be converted to T
+- Fixed a bug in rf-jackknife with multiple replicates, causing the (m)FMI from the earliest replicates to be counted more than once in the final geometric mean
+- Fixed a bug in rf-jackknife with floating precision causing the last value of a slope/intercept range to be skipped
+- Fixed a bug in rf-norm causing bases with mutation rate = 0 in the denatured sample to be reported as 0 reactivity rather than NaN in the reactivity profile
+- Fixed a bug in rf-normfactor causing the program to crash when a base with mutation rate = 0 was encountered in the denatured sample
+- Fixed a bug in rf-normfactor causing different bases to be retained during filterings from untreated, treated and denatured samples
+
+### API changes
+- Added the Extended Radiate layout from RFview to the Graphics::RNA library
+
 ## [2.9.8] - 2026-10-05
 ### Added
 - Added rf-covalign, porting of the cm-builder program, to iteratively build and refine structure-informed alignments of homologous sequences, and to evaluate the statistical support of the predicted base-pairs by covariation analysis. The program wraps Infernal (cmbuild/cmcalibrate/cmsearch/cmalign) and R-scape, and implements:
@@ -28,7 +48,7 @@
 - Added support for the Mitchell et al., 2023 normalization method (-nm 4) to rf-normfactor, along with the -mn (--min-norm-factor) parameter, which prevents bases whose normalization factor falls below the specified value from being passed on to rf-norm
 - Added the -4d (--four-base-dms) parameter to rf-count, a preset for the counting stage of four-base DMS experiments (PMID: 37334863), implying "-m -om H2N,G2Y -ncl". Only G->C/G->T mismatches are retained on G residues, as G->A reports the structurally uninformative G-N7 modification, while G-N1 is preferentially read out as G->C/G->T, whereas all mismatches are retained on A/C/T residues. Insertions and deletions are discarded, as with any -om run. Note that this parameter governs the counting stage only: the matching normalization is enabled by the homonymous rf-norm parameter
 
-### Changed
+### Fixed
 - Removed the rf-modcall module
 - Extended the -nf (--norm-factor) parameter of rf-norm to accept one normalization factor per reactive base, provided as a "<base>:<factor>" list (e.g. "A:0.03,C:0.02,G:0.001,T:0.004"), or, for 90% Winsorizing, as a "<base>:<5th>:<95th>" list (e.g. "A:0:0.308,C:0:0.257"). Per-base factors are supported by all four normalization methods and require -ni (--norm-independent), as the factor of one base cannot be meaningfully applied to another. Any reactive base left out of the list keeps being normalized independently for each transcript, hence a partial list is allowed. The previous single-factor forms are unchanged, and cannot be combined with -ni
 - Fixed an issue in rf-norm causing the Mitchell normalization method (-nm 4) to crash whenever a transcript (or window, or individual base when -ni is specified) had fewer than 2 raw reactivities > 0.001. The index of the 75th percentile of that subset was clamped to 1 rather than to 0, hence reading past the end of the list and handing an undefined value to max()
@@ -108,7 +128,7 @@
 	- -dp (--discard-clipped-reads) to discard any read (or fragment for paired-end experiments) having a number of bases clipped from their 5' or 3' end &gt; --max-clipped-bases
 	- -km (--keep-mate) to forcefully retain either the 5p or 3p mate when the -mdp threshold is hit
 
-### Changed
+### Fixed
 - Fixed rf-rctools view to handle transcript IDs containing colons (":")
 - Fixed a naming issue in rf-correlate
 - Fixed a naming issue with temporary file generation in rf-fold
@@ -132,7 +152,7 @@
 - Added read number statistics to rf-mmtools
 - Added sample labeling support to rf-map and rf-count
 
-### Changed
+### Fixed
 - Removed the -s (--skip-overall) and -mc (--median-coverage) parameters of rf-correlate
 - The -i (--ignore-sequence) parameter of rf-correlate has been changed to -I
 - Improved rf-count pre-sorting by read name for efficient analysis of paired-end experiments
@@ -163,7 +183,7 @@
 	- -fsr (--force-single-read), which forces the two mates in a pair to be treated as independent single reads
 	- -msp (--mm-split-paired-end), which, in case of non-overlapping paired-end reads, controls whether they should be reported as separate reads, or as a single long read spanning from the start of R1 to the end of R2, on the basis of the distance between the end of R1 and the start of R2 
 
-### Changed
+### Fixed
 - Bumped up minimum requirement for RNAstructure version (v6.5)
 - Fixed a small issue in the dump of reads/clusters in rf-duplex
 - Changed default values for rf-json2rc -ep (--median-pre-cov) and -ec (--median-cov) to 2000 and 0 respectively
@@ -179,7 +199,7 @@
 - Added a novel normalization method for MaP experiments (Mitchell Normalization, PMID: [37334863](https://pubmed.ncbi.nlm.nih.gov/37334863/)) tor rf-norm (-nm 4)
 - Added generation of secondary structure plots with overlaid reactivities via RNAplot (requires ViennaRNA package v2.7.0)
 
-### Changed
+### Fixed
 - Bumped up minimum requirement for ViennaRNA version (v2.5.0)
 - Fixed a minor bug causing user-provided constraints to be ignored when -dp was specified without -w
 - Fixed a minor bug causing rf-compare to crash with single transcripts
@@ -209,7 +229,7 @@
 - Added the -d (--decimals) parameter to rf-jackknife to control the number of decimals in reported FMI/mFMI values
 - Added the -rn (--run-norm) parameter to rf-normfactor to enable automatically invoking rf-norm to run normalization using the identified normalization factors
 
-### Changed
+### Fixed
 - Modified rf-compare to exploit multithreading for a faster import of the reference transcripts
 - Modified the behaviour of the -oc (--only-common) parameter of rf-fold to take a numeric argument. Now, XML files common to at least this number of replicates will be analyzed, as compared to the previous version, which only allowed the analysis of XML files common to all replicates
 - Fixed the order of filters in rf-structextract, causing certain elements not to be reported
@@ -225,7 +245,7 @@
 ### Added
 - Added the -dp (or --discardPositions) parameter to rf-mmtools to enable filtering out certain transcript positions before performing analysis with DRACO
 
-### Changed
+### Fixed
 - Fixed a bug in Interface::Math::R causing the accumulation of zombies, or, in some cases, the process to get stuck
 - Fixed reaping in Core::Process::Queue so that now also the final processes are reaped as soon as they finish
 - Fixed a bug in Garaphics::Chart::Area causing R to return an error with area plots containing mostly NaN values
@@ -244,7 +264,7 @@
 - Added the -ca (--corr-all) and -cm (--corr-by-majority) parameters to rf-json2rc to handle merging of windows in cases not all reconstructed conformations correlate above the threshold
 - Added the -of (--orf-file) to rf-peakcall to enable specifying transcript-level coordinates of CDSs for meta-gene plot generation, instead of automatically identifying the longest ORF
 
-### Changed
+### Fixed
 - Fixed a bug in rf-mmtools "extract" causing the original reads to be rewritten to the output MM file, rather than the filtered ones
 - Fixed an out-of-memory issue in rf-fold when predicting pseudoknots
 - Removed the -pmr (--plot-median-react) and -pms (--plot-median-shannon) parameters from rf-fold. The median reactivity and Shannon entropy plots are now included by default in the output plot generated by -g
@@ -266,7 +286,7 @@
 - Added -rco (--ref-chr-only) parameter to rf-index to only retrieve reference chromosomes and omitting chromosome fixes and randoms
 - Added the -s (--blockSize) parameter to rf-rctools merge to specify the size of the chromosome/transcript chunk to load in memory, to enable efficient merging of large genome-level RC files generated with rf-count-genome
 
-### Changed
+### Fixed
 - Removed -cm (--constraint-method) from rf-fold and dropped support for Zarringhalam soft constraints. Only Deigan's method is now available
 - Modified behaviour of the -i (--index) parameter in rf-norm. The parameter will now only accept a single index file, to be used for all RC files (untreated, treated, denatured). If the RC files have different structures, and a distinct RCI index is needed for each of them, the program will now automatically look for an RCI file named after each individual RC file within the same folder (e.g., for Sample.rc the program will look for Sample.rc.rci)
 
@@ -289,7 +309,7 @@
 - Added multithread support to rf-wiggle
 - Added the -mc (--min-cov) and -z (--report-zeroes) parameters to rf-wiggle to define, respectively, the minimum coverage of bases to be reported in the WIG files (when processing RC files) and whether bases with a value of 0 should be reported as well
 
-### Changed
+### Fixed
 - Removed -r (--sorted), -fh (--from-header), -t (--tmp-dir) parameters from rf-count
 - Fixed a minor issue in rf-eval causing an exception to be thrown with single structure files
 - Fixed a minor issue in rf-fold causing no exception to be thrown in case one of the programs was not found in PATH
@@ -316,7 +336,7 @@
 - Added paramter -ls (--library-strandedness) to rf-count-genome, to allow specifying the library type for all experiments simultaneously
 - rf-jackknife can now use both FMI (geometric mean of PPV and sensitivity) and mFMI (modified FMI, Lan *et al.*, 2022). Parameter -m now allows switching from FMI to mFMI, while the old parameter -m (--median) has now been renamed to -e. 
 
-### Changed
+### Fixed
 - Fixed rf-count and rf-count-genome to handle X and = CIGAR operations
 - Fixed a minor bug in rf-rctools merge, causing the mapped read count to be stored in the merged RC file (thanks to @light0112 for spotting the issue)
 - Fixed a minor bug in rf-normfactor, which caused --max-mutation-rate to be ignored
@@ -337,7 +357,7 @@
 - Added the rf-eval module to allow evaluating the agreement between reactivity data and a secondary structure model
 - Added the rf-normfactor to calculate transcriptome-wide (and experiment-wide) normalization factors, to be passed to rf-norm via the -nf parameter
 
-### Changed
+### Fixed
 - Fixed rf-fold to ensure that bases with Shannon entropy = 0 are also reported in the output WIG file
 - Changed default value for maximum mutation rate (-mm) in rf-norm from 0.2 to 1
 - WIG files generated by rf-wiggle will now have a different extension depending on the file content (.coverage.wig, .counts.wig, or .ratio.wig)
@@ -349,7 +369,7 @@
 ### Added
 - Added the -cf (--cap-mut-freqs) parameter to rf-json2rc to cap mutation frequencies to a certain value when calculating correlations between reactivity profiles
 
-### Changed
+### Fixed
 - Fixed a small bug in rf-json2rc causing warnings not to be printed to screen
 - Fixed a bug in rf-json2rc causing certain overlapping windows not to be merged
 - Changed call to bowtie in rf-map to use the -x parameter to pass the genome index, rather than positional parameter
@@ -359,7 +379,7 @@
 - Added the Data::Sequence::Structure::ensembleDiversity() method 
 
 ## [2.8.5] - 2023-09-25
-### Changed
+### Fixed
 - Fixed two bugs in rf-count -om mode, one causing IUPAC codes to be misinterpreted, and one leading to wrong base substitution calling in the presence of indels
 - Fixed a bug in RNA::Utils::_helixinheritance() causing cyclic references in helix parenthood
 - Fixed a bug in rf-structextract causing the "ignore Shannon - ignore SHAPE" filters to fail
@@ -377,7 +397,7 @@
 - Added the --norm-factor parameter to rf-norm to allow providing a normalization factor to be used for all transcripts (default behaviour is to calculate the normalization factor on each transcript separately)
 - Added the --ignore-lower-than-untreated parameter to rf-norm to allow excluding from normalization those bases having raw reactivity in the treated sample lower than in the untreated control
 
-### Changed
+### Fixed
 - Fixed a minor bug in rf-fold pseudoknot prediction resulting in an extra window, of the length of the transcript, being evaluated, which led to significantly longer computation times
 - Fixed a bug in rf-fold causing pseudoknot prediction to fail when using RNAstructure
 - Fixed a minor bug in rf-fold preventing Fold-smp, ShapeKnots-smp and partition-smp from being automatically picked
@@ -392,7 +412,7 @@
 - Added binomialTest() to Core::Statistics
 - Added the --out-raw-counts option to rf-count (feature request by Rhiju Das) to report raw mutation counts per base, broken down by type
 
-### Changed
+### Fixed
 - Lonely base-pairs are now ignored when defining the constraints in windowed folding mode in rf-fold (including them sometimes caused ViennaRNA RNAfold to fail backtrack)
 - Fixed a bug in Interface::ViennaRNA preventing the structure from being correctly parsed
 - Fixed a bug in rf-combine leading to reporting a wrong length of the sequence in the new XML file
@@ -408,7 +428,7 @@
 - Added the rmNaN, rmOutliers and cap parameters to Core::Statistics::pearson() and Core::Statistics::spearman() to automatically remove NaNs or outliers (values below the 5th percentile and above the 95th percentile) and to cap values to a maximum, when calculating correlations
 
 ## [2.8.2] - 2022-09-01
-### Changed
+### Fixed
 - Fixed a bug in rf-json2rc introduced in the last version, causing the last base of a transcript to be omitted
 - Fixed the count of covered chromosomes in the rf-count-genome output
 - Fixed strandedness of paired-end reads in rf-count-genome
@@ -428,7 +448,7 @@
 - Added the rf-structextract module to automatically extract relevant RNA structure elements from larger transcripts (e.g. low reactivity - low Shannon regions, structures with free energy lower than expected by chance, etc.)
 - Added the rf-count-genome module to process genome-level SAM/BAM alignments
 
-### Changed
+### Fixed
 - Fixed a bug in rf-correlate when getting the positions of the bases being covered, for ratio calculation
 - Added the "-c" (or "--constraints") parameter to rf-fold to allow providing base-pair constraints
 - Changed rf-fold logic to perform pseudoknot prediction as the last step, after having built the secondary structure model
@@ -454,7 +474,7 @@
 - Added the rf-duplex module to enable the analysis of direct RNA-RNA interaction mapping experiments (COMRADES, SPLASH, PARIS, etc.)
 - Added the "--only-mut" parameter to rf-count, to allow counting only specific mutation events
 
-### Changed
+### Fixed
 - Fixed rf-count to use Core::Process::Queue instead of threads, which resulted in a significant speedup of parallel BAM processing
 
 ### API Changes
@@ -469,7 +489,7 @@
 - Added support for direct comparison of RC files in rf-correlate
 - Every RNA Framework module will now notify the user if a new version is available
 
-### Changed
+### Fixed
 - Fixed a bug in the way rf-norm and rf-wiggle handled reactive bases from IUPAC codes
 
 ### API Changes
@@ -490,7 +510,7 @@
 - Added support for direct comparison of XML files with different file names to rf-correlate
 - Added rf-peackcall "-l" (or "--whitelist") parameter to restrict the analysis to certain transcripts only
 
-### Changed
+### Fixed
 - Fixed rf-count to handle sequence IDs containing slashes ("/"), causing errors at later stages
 - Coordinates in mask files (for rf-count) need now to be specified as 0-based
 - Fixed a bug in rf-count causing non-ambiguously mapped deletions to be discarded under certain conditions
@@ -512,7 +532,7 @@
 - Added the "-g" (or "--img") and "-mp" (or "--meta-plot") parameters to rf-peakcall to respectively allow generating normalized gene coverage plots or meta-gene plots of coverage/peaks distribution
 - Added the "-r" (or "--refine"), "-x" (or "--relaxed") and "-s" (or "--summit") parameters to rf-peakcall to allow refining peak boundaries and to allow generating a BED file with the coordinates of peak summits
 
-### Changed
+### Fixed
 - Fixed rf-combine to report combined score and ratio when combining rf-modcall XML files
 - Changed rf-count to ignore N-only deletions when calculating edit distance
 - Removed the "-nm" (or "--no-mapped-count") parameter of rf-count (now total read count is automatically computed as the sum of reads covering each transcript in the dataset)
@@ -537,7 +557,7 @@
 - Added flags "-ksl" and "-kin" to allow using a different set of folding parameters for pseudoknots prediction
 - Added RF Norm support for dynamic windows
 
-### Changed
+### Fixed
 - Fixed a bug in rf-fold causing the software to not report pseudoknots even if present (in certain windows the pseudoknot was predicted as a regular helix, causing its rejection due to the requirement of being present in at least 50% of the analyzed windows)
 
 ### API changes
@@ -552,7 +572,7 @@
 ### Added
 - Added mask file support to rf-count
 
-### Changed
+### Fixed
 - Fixed a bug in rf-fold causing the software to get stuck when generating graphical reports for transcripts with only 0/NaN reactivity values (thanks to Uciel Pablo Chorostecki for reporting the bug)
 
 ## [2.6.5] - 2018-08-09
@@ -566,7 +586,7 @@
 ### Added
 - Added mutated reads statistics to rf-count output
 
-### Changed
+### Fixed
 - Fixed a bug in rf-fold causing folding to fail with pseudoknotted structures under windowed folding mode
 - Fixed a bug in rf-fold causing the software to crash when the first/last windows are < 50 nt
 
@@ -587,11 +607,11 @@
 - Added the $VERSION variable to the Core::Utils package
 
 ## [2.5.5] - 2018-04-25
-### Changed
+### Fixed
 - Added rf-map support for gzipped FastQ files (function request issued by Omar Wagih)
 
 ## [2.5.4] - 2018-03-15
-### Changed
+### Fixed
 - Modified all modules to avoid use of Thread::Queue (in some cases we encountered a deadlock, especially with rf-fold, that should be solved now)
 - Fixed 90% Wisorizing to esclude values below the 5<sup>th</sup> percentile as outliers
 - Now rf-compare can generate comparison plots of structures in SVG format (reference vs. predicted)
@@ -601,7 +621,7 @@
 - We have now avoided use of XML::LibXML for RNA Framework's XML file input handling (thread unsafe)
 
 ## [2.5.3] - 2018-02-04
-### Changed
+### Fixed
 - Modified rf-fold to avoid partition function from being computed when not performing windowed folding (or when explicitly required by -dp or -sh)
 
 ### API changes
