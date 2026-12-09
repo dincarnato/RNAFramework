@@ -19,7 +19,7 @@ use Core::Mathematics ();
 use base qw(Exporter);
 
 our ($VERSION, @EXPORT);
-$VERSION = "2.9.8";
+$VERSION = "2.9.9";
 @EXPORT = qw(is checkparameters blessed clonehashref
              clonearrayref clonefh uriescape uriunescape
              unquotemeta striptags questionyn uniq

@@ -591,7 +591,15 @@ sub getCoveredBases {
                     
                     if ($ignoreLower) {
 
-                        my @i = grep { $react[$_]->[1] >= $ctrlCounts[$_] } 0 .. $#react;
+                        my ($previ, @i);
+                        $previ = @i;
+                        @i = grep { $react[$_]->[1] >= $ctrlCounts[$_] } 0 .. $#react;
+
+                        { lock($common);
+                          $common -= $previ - @i; }
+
+                        next TRANSCRIPT if (!@i);
+
                         @ctrlCounts = @ctrlCounts[@i];
                         @react = @react[@i];
 
