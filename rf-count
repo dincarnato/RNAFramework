@@ -41,7 +41,7 @@ my ($tmpdir, $output, $wt, $samtoolsParams, $discardClipped,
     $evalsurround, $leftalign, $discardshorter, $leftdel, 
     $rightdel, $rmconsecutive, $maxcov, $primaryonly, 
     $whitelist, $onlyMut, $noCovLowQual, $outRawCounts, 
-    $fast, $multiBar, $image, $R, $forceSingleRead, $peAllMuts, 
+    $fast, $multiBar, $image, $R, $forceSingleRead, $peAllMuts, $maxBuffered, $sortInMemory,
     @mutClasses, @bam_trim5, @ids, @qcounter, @stats, @maxClipped,
     %transcripts, %files, %masks, %realid, %onlyMut, %allStats, 
     %allFreqs, %inHeaders);
@@ -121,6 +121,7 @@ $maxmutdist //= 2;
 $maxmut ||= 0.15;
 $discardshorter //= 1;
 $rmconsecutive //= 0;
+$maxBuffered = 250000; # With -sbn, transcripts with more alignments than this are sorted on disk rather than in memory
 $samtools ||= which("samtools");
 $samtoolsMem ||= "500M";
 $R = checkRinstall($R) if ($image && !$covonly);
@@ -264,6 +265,9 @@ else {
         my $version = $1;
 
         die "\n  [!] Error: RF Count requires SAMTools v1 or greater (Detected: v" . $version . ")\n\n" if (substr($version, 0, 1) < 1);
+
+        # nextReads() sorts reads as samtools sort -n does since v1.20. With older (or undetected) versions, samtools does the sorting
+        $sortInMemory = 1 if ($version =~ /^(\d+)\.(\d+)/ && ($1 > 1 || $2 >= 20));
 
     }
     else { warn "\n  [!] Warning: Unable to detect SAMTools version\n"; }
@@ -646,7 +650,30 @@ if ($sortByReadName) {
 
     foreach my $sample (@qcounter) {
 
-        foreach my $id (@ids) {
+        # -mm and -mv depend on the order of all reads, not just on that of the mates, so they need the actual sorting
+        my %toSort = map { $_ => 1 } ($mutmap || $maxcov || !$sortInMemory ? @ids : ());
+
+        open(my $fh, "-|", "$samtools idxstats " . $sample->{path} . " 2> /dev/null") or die "\n\n  [!] Error: Unable to get IDs of covered transcripts ($!)\n\n";
+        while (<$fh>) {
+
+            my @entry = split /\t/;
+            $entry[0] =~ s/[^\w\.\-:]/_/g;
+            $toSort{$entry[0]} = 1 if ($entry[2] > $maxBuffered && exists $transcripts{$entry[0]});
+
+        }
+        close($fh);
+
+        $sample->{toSort} = \%toSort;
+
+    }
+
+}
+
+if (grep { %{$_->{toSort} || {}} } @qcounter) {
+
+    foreach my $sample (@qcounter) {
+
+        foreach my $id (sort keys %{$sample->{toSort}}) {
 
             my $path = $tmpdir . ".$id." . $sample->{file} . ".bam";
 
@@ -673,7 +700,7 @@ if ($sortByReadName) {
 
     foreach my $sample (@qcounter) {
 
-        foreach my $id (@ids) {
+        foreach my $id (sort keys %{$sample->{toSort}}) {
 
             my ($path1, $path2);
             $path1 = $tmpdir . ".$id." . $sample->{file} . ".bam";
@@ -768,6 +795,9 @@ if (-e $mbfile) {
 
 print "\n[+] Queuing jobs...";
 
+# With -sbn, all the IDs of a job are passed to a single samtools command, whose length is limited by the OS (128 KB on Linux)
+$tsPerJob = max(1, min($tsPerJob, int(1e5 / (max(map { length($_) } values %realid) + 3)))) if ($sortByReadName && $sortInMemory);
+
 for(my $i = 0; $i < @qcounter; $i++) {
 
     my ($sample, @sampleIds);
@@ -844,6 +874,8 @@ $processmanager->parentOnExit(sub {
     my ($sample, $pid, $uid, $stats);
     ($sample, $pid, $uid) = @_[0..2];
     $stats = ($processmanager->dequeue($uid)->exitcode())[0];
+
+    die "\n\n  [!] Error: Unable to extract reads for sample \"$sample\"\n\n" if (ref($stats) eq "HASH" && $stats->{extractFailed});
     
     if (ref($stats) eq "HASH") {
 
@@ -1135,14 +1167,27 @@ sub count {
                                    appendable => 1,
                                    mode       => "w" ) if ($mutmap);
 
+    # With -sbn, the reads of all transcripts are obtained from a single samtools process
+    my (%stream, @toStream);
+    @toStream = grep { !$sample->{toSort}->{$_} } @$ids if ($sortByReadName);
+
+    if (@toStream) {
+
+        open($stream{fh}, "-|", "$samtools view $samtoolsParams \"" . $sample->{path} . "\" " . join(" ", map { "\"$realid{$_}\"" } @toStream) . " 2>&1")
+            or return({ error => "Error: Unable to read file \"" . $sample->{file} . "\"" });
+
+    }
+
     foreach my $id (@$ids) {
 
-        my ($countCmd, $rcEntry, $readsCount, $readsToMaxCov, 
+        my ($reads, $fh, $countCmd, $rcEntry, $readsCount, $readsToMaxCov, 
             @readStarts, @counts, @coverage, %rawCounts);
 
         $countCmd = "$samtools view $samtoolsParams " . ($sortByReadName ? $tmpdir . ".$id.readSorted." . $sample->{file} . ".bam" : $sample->{path} . " \"" . $realid{$id} . "\"");
 
-        if (open(my $fh, "-|", "$countCmd 2>&1")) {
+        $reads = nextReads(\%stream, $realid{$id}) if ($sortByReadName && !$sample->{toSort}->{$id});
+
+        if ($reads || open($fh, "-|", "$countCmd 2>&1")) {
 
             my ($firstRead, %ref, %lastRead, %skippedReads);
 
@@ -1168,11 +1213,11 @@ sub count {
             @coverage = (0) x $ref{length};
             %rawCounts = map { $_ => [ (0) x $ref{length} ] } @mutClasses if ($outRawCounts);
 
-            while (!eof($fh)) {
+            while ($reads ? @$reads : !eof($fh)) {
 
                 my ($row, $clip, $cov, $ins, $pairId,
                     $editdist, $truelen, @row);
-                $row = <$fh>;
+                $row = $reads ? shift(@$reads) : <$fh>;
                 chomp($row);
 
                 if ($row =~ /Could not retrieve index file/) { return({ error => "Error: Missing BAM index" }); }
@@ -1412,7 +1457,7 @@ sub count {
 
             }
 
-            close($fh);
+            close($fh) if ($fh);
 
             foreach my $readId (keys %lastRead) {
 
@@ -1490,9 +1535,12 @@ sub count {
         }
         else { return({ error => "Error: Unable to read file \"" . $sample->{file} . "\"" }); }
 
-        unlink($tmpdir . ".$id.readSorted." . $sample->{file} . ".bam") if ($sortByReadName);
+        unlink($tmpdir . ".$id.readSorted." . $sample->{file} . ".bam") if ($sortByReadName && !$reads);
 
     }
+
+    # Reads left behind, or a non-zero exit status, mean that the BAM file could not be entirely read
+    return({ extractFailed => 1 }) if ($stream{fh} && (defined $stream{next} || !close($stream{fh})));
 
     $stats{onlyMut} = \%onlyMut;
 
@@ -1500,6 +1548,39 @@ sub count {
     $mmIO->close() if ($mutmap);
 
     return(\%stats);
+
+}
+
+# Returns the reads of the next transcript in the stream, grouped by read name. As in samtools sort -n, reads with the
+# same name are sorted by flag (R1 before R2, then primary, supplementary, secondary), and then by order in the BAM file
+sub nextReads {
+
+    my ($stream, $id) = @_;
+
+    my @reads;
+
+    while (defined(my $row = delete($stream->{next}) // readline($stream->{fh}))) {
+
+        my @row = split(/\t/, $row, 4);
+
+        next if (@row < 4 && $row =~ /^\[W::hts_idx_/); # e.g. index older than the BAM file, does not concern the reads
+
+        if (@row == 4 && $row[2] ne $id) { # First read of one of the following transcripts
+
+            $stream->{next} = $row;
+
+            last;
+
+        }
+
+        push(@reads, $row[0] . "\0" . pack("nN", ($row[1] & 0xc0) << 8 | ($row[1] & 0x100) << 3 | ($row[1] & 0x800) >> 3, scalar(@reads)) . $row);
+
+    }
+
+    @reads = sort @reads;
+    s/^[^\0]*\0.{6}//s for (@reads);
+
+    return(\@reads);
 
 }
 
